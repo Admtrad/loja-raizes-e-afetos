@@ -207,7 +207,11 @@ class Handler(BaseHTTPRequestHandler):
                     images = [url.strip() for url in images]
                     image = images[0] if images else ''
                     if not name or min(price,cost,stock)<0 or not photo_url(image): raise ValueError('Confira os dados e a foto.')
-                    if not db.execute('SELECT 1 FROM categories WHERE name=?',(category,)).fetchone(): raise ValueError('Categoria inválida.')
+                    selected_category = db.execute(
+                        "SELECT name FROM categories WHERE name=? OR main_category || ' · ' || name=? ORDER BY CASE WHEN name=? THEN 0 ELSE 1 END LIMIT 1",
+                        (category,category,category)).fetchone()
+                    if not selected_category: raise ValueError('Selecione uma categoria válida.')
+                    category = selected_category['name']
                     values=(name[:150],str(p.get('scientific',''))[:150],category,str(p.get('description',''))[:2000],str(p.get('care',''))[:2000],price,cost,stock,image,int(bool(p.get('active',True))),json.dumps(images))
                     if p.get('id'):
                         old=db.execute('SELECT * FROM products WHERE id=?',(int(p['id']),)).fetchone()

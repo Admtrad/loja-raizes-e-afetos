@@ -129,6 +129,18 @@ test('galeria preserva capa antiga e respeita o limite configurado', async () =>
   s.sql.close();
 });
 
+test('produto aceita categoria enviada pelo formulário já aberto', async () => {
+  const s = setup(); await s.login();
+  const result = await s.request('/api/admin/products', {
+    name:'Planta', category:'Plantas · Interior', price:2500,
+    cost:1000, stock:2, active:true, images:[],
+  });
+  assert.equal(result.status,200);
+  const products = await (await s.request('/api/products')).json();
+  assert.equal(products[0].category,'Interior');
+  s.sql.close();
+});
+
 test('limite de login e validação de origem', async () => {
   const s = setup();
   assert.equal((await s.request('/api/login', {}, {headers: {Origin: 'https://outro.example'}})).status, 403);

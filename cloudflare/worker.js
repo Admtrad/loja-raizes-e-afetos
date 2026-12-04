@@ -77,8 +77,13 @@ async function createOrder(env, p) {
   return statement(env.DB, 'SELECT id,total FROM orders WHERE id=?', id).first();
 }
 async function saveProduct(env, p) {
-  const name = text(p.name, 150), category = text(p.category, 80), individual = p.individual ? 1 : 0;
-  if (!name || !await statement(env.DB, 'SELECT 1 FROM categories WHERE name=?', category).first()) throw new InputError('Informe nome e categoria.');
+  const name = text(p.name, 150), submittedCategory = text(p.category, 200), individual = p.individual ? 1 : 0;
+  if (!name) throw new InputError('Informe o nome do produto.');
+  const selectedCategory = await statement(env.DB,
+    "SELECT name FROM categories WHERE name=? OR main_category || ' · ' || name=? ORDER BY CASE WHEN name=? THEN 0 ELSE 1 END LIMIT 1",
+    submittedCategory, submittedCategory, submittedCategory).first();
+  if (!selectedCategory) throw new InputError('Selecione uma categoria válida.');
+  const category = selectedCategory.name;
   const price = integer(p.price), cost = integer(p.cost), stock = individual ? 0 : integer(p.stock);
   const images = p.images === undefined ? [photo(p.image)].filter(Boolean) : p.images;
   if (!Array.isArray(images) || images.length > 20 || images.some(image => typeof image !== 'string')) {
