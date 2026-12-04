@@ -94,7 +94,7 @@ function customerForm(customer = {}) {
     <input type="hidden" name="id" value="${esc(customer.id || '')}">
     <div class="form-grid">
       <label>Nome<input name="name" required maxlength="150" autocomplete="name" value="${esc(customer.name || '')}"></label>
-      <label>Telefone ou WhatsApp<input name="phone" type="tel" required maxlength="40" autocomplete="tel" value="${esc(customer.phone || '')}"></label>
+      <label>Telefone ou WhatsApp<input name="phone" type="tel" inputmode="numeric" required autocomplete="tel" placeholder="(XX) XXXXX-XXXX" value="${esc(formatCustomerPhone(customer.phone || '', true))}"></label>
       <label class="wide">Endereço<textarea name="address" maxlength="500" autocomplete="street-address">${esc(customer.address || '')}</textarea></label>
     </div>
     <button type="submit">Salvar cliente</button>
@@ -124,4 +124,36 @@ $('#content').addEventListener('click', event => {
   $('#customerEditor').innerHTML = customerForm(customer);
   $('#customerEditor').scrollIntoView({behavior:'smooth', block:'start'});
   $('#customerForm [name="name"]').focus();
+});
+
+function formatCustomerPhone(value, preserveExisting = false) {
+  let digits = String(value).replace(/\D/g, '');
+  if (digits.length === 13 && digits.startsWith('55')) digits = digits.slice(2);
+  if (preserveExisting && digits.length > 11) return String(value);
+  digits = digits.slice(0, 11);
+  if (!digits) return '';
+  if (digits.length <= 2) return '(' + digits;
+  const area = digits.slice(0, 2);
+  const number = digits.slice(2);
+  return `(${area}) ${number.slice(0, 5)}${number.length > 5 ? '-' + number.slice(5) : ''}`;
+}
+
+$('#content').addEventListener('input', event => {
+  const input = event.target;
+  if (!input.matches('#customerForm [name="phone"]')) return;
+  const original = input.value;
+  const cursor = input.selectionStart ?? original.length;
+  let digitsBeforeCursor = original.slice(0, cursor).replace(/\D/g, '').length;
+  if (original.replace(/\D/g, '').length === 13 && original.replace(/\D/g, '').startsWith('55')) {
+    digitsBeforeCursor = Math.max(0, digitsBeforeCursor - 2);
+  }
+  const formatted = formatCustomerPhone(original);
+  input.value = formatted;
+  let position = 0;
+  let digitsSeen = 0;
+  while (position < formatted.length && digitsSeen < digitsBeforeCursor) {
+    if (/\d/.test(formatted[position])) digitsSeen++;
+    position++;
+  }
+  input.setSelectionRange(position, position);
 });
