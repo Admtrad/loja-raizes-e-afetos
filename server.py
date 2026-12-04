@@ -185,6 +185,21 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         db.execute('INSERT INTO specimens(product_id,code,notes,image,available) VALUES (?,?,?,?,?)',(pid,code,str(p.get('notes',''))[:1000],image,available)); delta=available
                     if delta: db.execute('INSERT INTO movements(product_id,quantity,reason) VALUES (?,?,?)',(pid,delta,'Exemplar '+code))
+                elif self.path == '/api/admin/customers':
+                    name = str(p.get('name', '')).strip()[:150]
+                    phone = str(p.get('phone', '')).strip()[:40]
+                    address = str(p.get('address', '')).strip()[:500]
+                    if not name or not phone:
+                        raise ValueError('Informe nome e telefone do cliente.')
+                    if p.get('id'):
+                        result = db.execute(
+                            'UPDATE customers SET name=?,phone=?,address=? WHERE id=?',
+                            (name, phone, address, int(p['id'])))
+                        if not result.rowcount:
+                            raise ValueError('Cliente não encontrado.')
+                    else:
+                        db.execute('INSERT INTO customers(name,phone,address) VALUES (?,?,?)',
+                                   (name, phone, address))
                 elif self.path == '/api/admin/categories':
                     name = str(p.get('name','')).strip()[:80]
                     if not name: raise ValueError('Informe o nome da categoria.')

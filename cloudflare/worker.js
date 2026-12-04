@@ -219,6 +219,19 @@ async function dispatch(request, env) {
   else if (path === '/api/admin/settings') {
     await statement(env.DB, 'UPDATE store_settings SET photo_limit=? WHERE id=1', integer(p.photo_limit, 1, 20)).run();
   } else if (path === '/api/admin/specimens') await saveSpecimen(env, p);
+  else if (path === '/api/admin/customers') {
+    const name = text(p.name, 150), phone = text(p.phone, 40), address = text(p.address, 500);
+    if (!name || !phone) throw new InputError('Informe nome e telefone do cliente.');
+    if (p.id) {
+      const result = await statement(env.DB,
+        'UPDATE customers SET name=?,phone=?,address=? WHERE id=?',
+        name, phone, address, text(p.id, 36)).run();
+      if (!result.meta.changes) throw new InputError('Cliente não encontrado.');
+    } else {
+      await statement(env.DB, 'INSERT INTO customers(id,name,phone,address) VALUES (?,?,?,?)',
+        crypto.randomUUID(), name, phone, address).run();
+    }
+  }
   else if (path === '/api/admin/categories') {
     const name = text(p.name, 80); if (!name) throw new InputError('Informe o nome.');
     const mainCategory = p.main_category || 'Plantas';

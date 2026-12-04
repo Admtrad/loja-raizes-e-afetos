@@ -141,6 +141,40 @@ test('produto aceita categoria enviada pelo formulário já aberto', async () =>
   s.sql.close();
 });
 
+test('cliente pode ser cadastrado manualmente e editado com acesso administrativo', async () => {
+  const s = setup();
+  const customer = {name:'Cliente manual', phone:'11988887777', address:'Endereço inicial'};
+  assert.equal((await s.request('/api/admin/customers',customer)).status,401);
+  await s.login();
+  assert.equal((await s.request('/api/admin/customers',{...customer,name:' '})).status,400);
+  assert.equal((await s.request('/api/admin/customers',customer)).status,200);
+  let customers = await (await s.request('/api/admin/customers')).json();
+  assert.equal(customers.length,1);
+  const id = customers[0].id;
+  assert.equal((await s.request('/api/admin/customers',{id,...customer,name:'Nome corrigido',address:''})).status,200);
+  customers = await (await s.request('/api/admin/customers')).json();
+  assert.equal(customers.length,1);
+  assert.equal(customers[0].id,id);
+  assert.equal(customers[0].name,'Nome corrigido');
+  assert.equal(customers[0].address,'');
+  assert.equal((await s.request('/api/admin/customers',{id:'inexistente',...customer})).status,400);
+  s.sql.close();
+});
+
+test('edição de cliente conserva o vínculo dos pedidos existentes', async () => {
+  const s = setup(); await s.login(); await s.product();
+  const order = await (await s.request('/api/orders',s.payload())).json();
+  const customer = (await (await s.request('/api/admin/customers')).json())[0];
+  assert.equal((await s.request('/api/admin/customers',{...customer,phone:'11911112222'})).status,200);
+  const orders = await (await s.request('/api/admin/orders')).json();
+  assert.equal(orders[0].id,order.id);
+  assert.equal(orders[0].customer_id,customer.id);
+  assert.equal(orders[0].phone,'11911112222');
+  assert.equal(orders[0].total,2500);
+  assert.equal(orders[0].items.length,1);
+  s.sql.close();
+});
+
 test('limite de login e validação de origem', async () => {
   const s = setup();
   assert.equal((await s.request('/api/login', {}, {headers: {Origin: 'https://outro.example'}})).status, 403);
