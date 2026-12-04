@@ -19,6 +19,18 @@ Abra http://127.0.0.1:8000 para a loja e http://127.0.0.1:8000/admin para a gest
 
 ## Primeiro uso
 
+### Composição, estoque e preço de arranjos
+
+No painel, abra **Componentes e arranjos**. Cadastre cada planta, recipiente, insumo, embalagem ou acabamento em **Componentes**, com custo por unidade e estoque mínimo. As unidades são unidade (`un`), metro (`m`), litro (`L`) e quilograma (`kg`). Metro, litro e quilograma aceitam três casas decimais. Registre compras, saldo inicial, perdas e correções em **Entradas e ajustes**, com quantidade positiva ou negativa e motivo. O custo unitário vigente informado é a referência de reposição, sem cálculo de custo médio ou FIFO.
+
+Se um componente também for vendido avulso, vincule-o a um produto comum em unidades no momento do cadastro. Esse produto passa a compartilhar saldo e custo com o componente. Unidade e vínculo ficam fixos. Produtos com exemplares individuais e arranjos com ficha própria ficam fora desse vínculo.
+
+Em **Composição e preço**, selecione um produto da categoria principal Arranjos, com estoque por quantidade. Adicione ou retire componentes e informe o consumo por uma unidade do arranjo. Defina minutos de montagem, valor por hora e outros custos. O total da ficha atualiza o custo do produto. O preço sugerido usa custo dividido por `1 − margem − taxas`; margem e taxas são percentuais sobre a venda. O simulador abre com margem de 40% e taxas de 0%, que devem ser ajustadas para cada análise. **Confirmar preço de venda** é a ação que modifica o preço.
+
+No modo **Arranjo pronto**, registre a montagem em **Montagens** para baixar os materiais e acrescentar produtos prontos. No modo **Sob encomenda**, a loja oferece o saldo pronto remanescente mais a capacidade dos componentes disponíveis. O pedido usa primeiro o saldo pronto e reserva o material necessário para o restante. Registre a montagem do pedido antes de enviar ou entregar. Cancelar antes da montagem libera reservas; depois da montagem, devolve o arranjo pronto ao estoque, mantendo os materiais consumidos e o custo histórico. As operações têm identificadores para evitar baixa duplicada em uma repetição de envio.
+
+Os custos de materiais, mão de obra e adicionais ficam registrados em cada montagem. Custos atualizados mudam as fichas atuais, preservando os históricos. Pedidos com materiais reservados bloqueiam a edição da composição até que sejam montados ou cancelados. As telas mostram as últimas 100 montagens e movimentações de componentes; os registros anteriores permanecem no banco.
+
 1. Entre na gestão com a senha definida ao iniciar.
 2. Cadastre categorias e produtos reais: preço, custo, estoque, descrição, tamanho, vaso incluído, cuidados e foto HTTPS opcional.
 3. Abra a loja e teste uma compra. Não há produtos ou clientes fictícios pré-cadastrados.

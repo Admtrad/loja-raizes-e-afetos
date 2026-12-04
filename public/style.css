@@ -8,3 +8,9 @@
 .gallery-thumbnails button { padding: 3px; }
 .gallery-thumbnails button[aria-pressed="true"] { outline: 2px solid var(--green); }
 .gallery-thumbnails img { display: block; width: 54px; height: 54px; object-fit: cover; }
+.recipe-part { display: grid; grid-template-columns: 2fr 1fr auto; gap: 12px; align-items: center; border-bottom: 1px solid var(--line); padding: 8px 0; }
+.inventory-summary { padding: 12px 18px; background: var(--accent); border-radius: 6px; margin: 20px 0; }
+.pending-production { padding: 16px 0; border-top: 1px solid var(--line); }
+[data-inventory] details { padding: 14px 0; border-bottom: 1px solid var(--line); }
+[data-inventory] summary { cursor: pointer; overflow-wrap: anywhere; }
+@media(max-width:650px) { .recipe-part { grid-template-columns: 1fr; gap: 0; padding-bottom: 16px; } .recipe-part button { justify-self: start; } }

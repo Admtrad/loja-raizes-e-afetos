@@ -13,6 +13,7 @@ test('cadastro usa o atributo do formulário mesmo com campo chamado id', async 
   const calls = [];
   const fields = [['id',''],['name','Planta'],['price','25.00'],['cost','10.00'],['stock','2'],['active','1'],['individual','0'],['image','https://example.com/foto.jpg']];
   const form = {
+    closest: () => null,
     id: {value:''}, // HTMLFormElement named access masks the id property.
     getAttribute: name => name === 'id' ? 'productForm' : null,
     querySelector: selector => selector.includes('button') ? button : status,

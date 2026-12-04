@@ -1,3 +1,5 @@
+import {inventoryOverview, inventoryPost} from './inventory.js';
+
 const security = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
@@ -41,12 +43,25 @@ async function products(env, admin) {
   const rows = await all(env.DB, `SELECT ${fields} FROM products${admin ? '' : ' WHERE active=1'}`);
   const categories = await all(env.DB, 'SELECT name,main_category FROM categories');
   const units = await all(env.DB, `SELECT s.* FROM specimens s JOIN products p ON p.id=s.product_id${admin ? '' : ' WHERE s.available=1 AND p.active=1'}`);
+  const arrangements = await all(env.DB, 'SELECT product_id,mode,buildable,total_cost FROM arrangement_totals');
+  const linked = await all(env.DB, 'SELECT linked_product_id,available_milli FROM component_balances WHERE linked_product_id IS NOT NULL');
   for (const p of rows) {
     p.main_category = categories.find(category => category.name === p.category)?.main_category || 'Plantas';
     p.images = JSON.parse(p.images);
     if (!p.images.length && p.image) p.images = [p.image];
     p.specimens = units.filter(s => s.product_id === p.id);
     if (p.individual) p.stock = p.specimens.reduce((sum, s) => sum + s.available, 0);
+    const arrangement = arrangements.find(a => a.product_id === p.id);
+    const component = linked.find(c => c.linked_product_id === p.id);
+    if (admin) {
+      p.assembly_managed = Boolean(arrangement);
+      p.component_managed = Boolean(component);
+    } else if (arrangement?.mode === 'order') {
+      p.stock += arrangement.buildable;
+      p.fulfillment_mode = 'order';
+    } else if (component) {
+      p.stock = Math.floor(component.available_milli / 1000);
+    }
   }
   return rows;
 }
@@ -60,6 +75,7 @@ async function createOrder(env, p) {
     const quantity = integer(item.quantity, 1, 999), key = `${id}:${sid}`;
     const line = lines.get(key) || {id, sid, quantity: 0};
     line.quantity += quantity;
+    if (line.quantity > 999) throw new InputError('O limite por produto é de 999 unidades por pedido.');
     lines.set(key, line);
   }
   const id = crypto.randomUUID(), customer = crypto.randomUUID();
@@ -95,8 +111,8 @@ async function saveProduct(env, p) {
     const id = integer(p.id, 1), old = await statement(env.DB, 'SELECT * FROM products WHERE id=?', id).first();
     if (!old || old.individual !== individual) throw new InputError('O tipo de estoque não pode ser alterado após o cadastro.');
     await env.DB.batch([
-      statement(env.DB, "INSERT INTO movements(product_id,quantity,reason) SELECT id,?-stock,'Ajuste manual' FROM products WHERE id=? AND individual=0 AND stock!=?", stock, id, stock),
-      statement(env.DB, 'UPDATE products SET name=?,scientific=?,category=?,description=?,care=?,price=?,cost=?,stock=?,image=?,active=?,images=? WHERE id=?', ...values, id),
+      statement(env.DB, "INSERT INTO movements(product_id,quantity,reason) SELECT id,?-stock,'Ajuste manual' FROM products WHERE id=? AND individual=0 AND stock!=? AND NOT EXISTS(SELECT 1 FROM arrangement_config WHERE product_id=products.id) AND NOT EXISTS(SELECT 1 FROM components WHERE linked_product_id=products.id)", stock, id, stock),
+      statement(env.DB, 'UPDATE products SET name=?,scientific=?,category=?,description=?,care=?,price=?,cost=CASE WHEN EXISTS(SELECT 1 FROM arrangement_config WHERE product_id=products.id) OR EXISTS(SELECT 1 FROM components WHERE linked_product_id=products.id) THEN cost ELSE ? END,stock=CASE WHEN EXISTS(SELECT 1 FROM arrangement_config WHERE product_id=products.id) OR EXISTS(SELECT 1 FROM components WHERE linked_product_id=products.id) THEN stock ELSE ? END,image=?,active=?,images=? WHERE id=?', ...values, id),
     ]);
   } else {
     // last_insert_rowid is local to the batch; insert movement immediately.
@@ -134,7 +150,7 @@ async function dispatch(request, env) {
   }
   if (!path.startsWith('/api/')) {
     if (request.method !== 'GET' && request.method !== 'HEAD') return response({error: 'Método não permitido.'}, 405);
-    if (!['/', '/admin', '/admin.html', '/index.html', '/app.js', '/admin.js', '/style.css'].includes(path)) return response({error: 'Página não encontrada.'}, 404);
+    if (!['/', '/admin', '/admin.html', '/index.html', '/app.js', '/admin.js', '/inventory.js', '/style.css'].includes(path)) return response({error: 'Página não encontrada.'}, 404);
     const assetUrl = new URL(request.url);
     if (path === '/') assetUrl.pathname = '/index.html';
     if (path === '/admin') assetUrl.pathname = '/admin.html';
@@ -147,6 +163,7 @@ async function dispatch(request, env) {
   if (!env.DB) return response({error: 'Banco não configurado.'}, 503);
   if (path.startsWith('/api/admin/') && !await authorized(request, env)) return response({error: 'Entre no painel.'}, 401);
   if (request.method === 'GET') {
+    if (path === '/api/admin/inventory') return response(await inventoryOverview(env.DB));
     if (path === '/api/products') return response(await products(env, false));
     if (path === '/api/admin/settings') return response(await statement(env.DB, 'SELECT photo_limit FROM store_settings WHERE id=1').first());
     if (path === '/api/admin/products') return response(await products(env, true));
@@ -206,6 +223,9 @@ async function dispatch(request, env) {
     return response(await createOrder(env, p), 201);
   }
   if (!path.startsWith('/api/admin/')) return response({error: 'Rota não encontrada.'}, 404);
+  if (['components','component-moves','arrangements','production','arrangement-price'].includes(path.slice('/api/admin/'.length))) {
+    return response(await inventoryPost(env.DB, path.slice('/api/admin/'.length), p));
+  }
   if (path === '/api/admin/upload') {
     if (!env.PHOTOS) return response({error: 'Armazenamento de fotos não configurado.'}, 503);
     if (typeof p.data !== 'string') throw new InputError('Foto inválida.');
@@ -249,6 +269,8 @@ export default {
     try { return await dispatch(request, env); }
     catch (error) {
       if (error instanceof InputError) return response({error: error.message}, 400);
+      const inventoryError = /Estoque: ([^\n]+?\.)(?:[\s'"\]]|$)/.exec(String(error));
+      if (inventoryError) return response({error:inventoryError[1]}, 409);
       const photoError = /(?:Limite de fotos por produto excedido|Retire as fotos excedentes dos produtos antes de reduzir o limite)\./.exec(String(error));
       if (photoError) return response({error: photoError[0]}, 409);
       // Never disclose SQL, credentials or customer information in responses/logs.

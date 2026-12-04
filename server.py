@@ -3,6 +3,7 @@ import os, json, sqlite3, secrets, hashlib, hmac, time, re, base64, binascii
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
+import inventory
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('STORE_DB', str(ROOT / 'data/store.sqlite3')))
@@ -48,6 +49,9 @@ def initialize():
         if "'Arranjos'" not in schema:
             migration = ROOT / 'cloudflare/migrations/0004_arranjos.sql'
             db.executescript('BEGIN IMMEDIATE;\n' + migration.read_text(encoding='utf-8') + '\nCOMMIT;')
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='components'").fetchone():
+            migration = ROOT / 'cloudflare/migrations/0005_arrangement_inventory.sql'
+            db.executescript('BEGIN IMMEDIATE;\n' + migration.read_text(encoding='utf-8') + '\nCOMMIT;')
         for category in ['Interior', 'Exterior', 'Suculentas', 'Vasos e acessórios']:
             db.execute('INSERT OR IGNORE INTO categories(name) VALUES (?)', (category,))
 
@@ -65,6 +69,7 @@ def create_order(payload):
         if qty < 1 or qty > 999: raise ValueError('Quantidade inválida.')
         key = (pid, sid)
         quantities[key] = quantities.get(key, 0) + qty
+        if quantities[key] > 999: raise ValueError('O limite por produto é de 999 unidades por pedido.')
     if not quantities: raise ValueError('O carrinho está vazio.')
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -76,16 +81,13 @@ def create_order(payload):
             if p['individual']:
                 specimen = db.execute('SELECT * FROM specimens WHERE id=? AND product_id=? AND available=1', (sid,pid)).fetchone()
                 if not specimen or qty != 1: raise ValueError('Escolha um exemplar disponível.')
-            elif sid or p['stock'] < qty: raise ValueError('Estoque insuficiente.')
+            elif sid or (p['stock'] < qty and not db.execute("SELECT 1 FROM arrangement_config WHERE product_id=? AND mode='order'", (pid,)).fetchone()): raise ValueError('Estoque insuficiente.')
             rows.append((p, qty, specimen)); total += p['price'] * qty
         customer = db.execute('INSERT INTO customers(name,phone,address) VALUES (?,?,?)', (name[:150], phone[:40], address[:500])).lastrowid
-        oid = db.execute('INSERT INTO orders(customer_id,total,delivery) VALUES (?,?,?)', (customer,total,delivery)).lastrowid
+        oid = db.execute('INSERT INTO orders(customer_id,total,delivery) VALUES (?,?,?)', (customer,0,delivery)).lastrowid
         for p, qty, specimen in rows:
             title = p['name'] + (' · Exemplar ' + specimen['code'] if specimen else '')
             db.execute('INSERT INTO items(order_id,product_id,name,quantity,price,specimen_id) VALUES (?,?,?,?,?,?)', (oid,p['id'],title,qty,p['price'],specimen['id'] if specimen else None))
-            if specimen: db.execute('UPDATE specimens SET available=0 WHERE id=?', (specimen['id'],))
-            else: db.execute('UPDATE products SET stock=stock-? WHERE id=?', (qty,p['id']))
-            db.execute('INSERT INTO movements(product_id,quantity,reason) VALUES (?,?,?)', (p['id'],-qty,f'Pedido #{oid}'))
     return {'id':oid, 'total':total}
 
 def photo_url(value):
@@ -100,6 +102,16 @@ def product_rows(db, admin=False):
         p['images'] = json.loads(p['images']) or ([p['image']] if p['image'] else [])
         p['specimens'] = [dict(r) for r in db.execute('SELECT * FROM specimens WHERE product_id=?'+('' if admin else ' AND available=1'), (p['id'],))]
         if p['individual']: p['stock'] = sum(s['available'] for s in p['specimens'])
+        arrangement = db.execute('SELECT mode,buildable FROM arrangement_totals WHERE product_id=?', (p['id'],)).fetchone()
+        component = db.execute('SELECT available_milli FROM component_balances WHERE linked_product_id=?', (p['id'],)).fetchone()
+        if admin:
+            p['assembly_managed'] = bool(arrangement)
+            p['component_managed'] = bool(component)
+        elif arrangement and arrangement['mode'] == 'order':
+            p['stock'] += arrangement['buildable']
+            p['fulfillment_mode'] = 'order'
+        elif component:
+            p['stock'] = component['available_milli'] // 1000
     return rows
 
 class Handler(BaseHTTPRequestHandler):
@@ -125,6 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type','image/jpeg'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(file.read_bytes()); return
         if route.startswith('/api/admin/') and not self.authorized(): return self.respond(401, {'error':'Entre no painel.'})
         with connect() as db:
+            if route == '/api/admin/inventory': return self.respond(200,inventory.overview(db))
             if route == '/api/products': return self.respond(200,product_rows(db))
             if route == '/api/admin/settings': return self.respond(200,dict(db.execute('SELECT photo_limit FROM store_settings WHERE id=1').fetchone()))
             if route == '/api/admin/products': return self.respond(200,product_rows(db, True))
@@ -135,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
                 if route.endswith('/orders'):
                     for row in rows: row['items'] = [dict(r) for r in db.execute('SELECT * FROM items WHERE order_id=?',(row['id'],))]
                 return self.respond(200,rows)
-        files = {'/':'index.html','/admin':'admin.html','/app.js':'app.js','/style.css':'style.css','/admin.js':'admin.js'}
+        files = {'/':'index.html','/admin':'admin.html','/app.js':'app.js','/style.css':'style.css','/admin.js':'admin.js','/inventory.js':'inventory.js'}
         if route not in files: return self.respond(404,{'error':'Página não encontrada.'})
         file = ROOT / 'public' / files[route]
         self.send_response(200)
@@ -171,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(201,{'url':'/uploads/'+filename})
             with connect() as db:
                 db.execute('BEGIN IMMEDIATE')
-                if self.path == '/api/admin/specimens':
+                if self.path.rsplit('/', 1)[-1] in ['components','component-moves','arrangements','production','arrangement-price']:
+                    inventory.post(db, self.path.rsplit('/', 1)[-1], p)
+                elif self.path == '/api/admin/specimens':
                     pid=int(p['product_id']); code=str(p['code']).strip()[:80]; image=str(p['image'])
                     product=db.execute('SELECT * FROM products WHERE id=?',(pid,)).fetchone()
                     if not product or not product['individual'] or not code or not image or not photo_url(image): raise ValueError('Informe código e foto real do exemplar.')
@@ -232,9 +247,11 @@ class Handler(BaseHTTPRequestHandler):
                         old=db.execute('SELECT * FROM products WHERE id=?',(int(p['id']),)).fetchone()
                         if not old: raise ValueError('Produto não encontrado.')
                         if old['individual'] != int(bool(p.get('individual',False))): raise ValueError('O tipo de estoque não pode ser alterado após o cadastro. Cadastre outro produto.')
+                        managed = db.execute('SELECT 1 FROM arrangement_config WHERE product_id=? UNION ALL SELECT 1 FROM components WHERE linked_product_id=?', (old['id'],old['id'])).fetchone()
+                        if managed: values=values[:5]+(price,old['cost'],old['stock'])+values[8:]
                         if old['individual']: values=values[:7]+(0,)+values[8:]
                         db.execute('UPDATE products SET name=?,scientific=?,category=?,description=?,care=?,price=?,cost=?,stock=?,image=?,active=?,images=? WHERE id=?',values+(int(p['id']),))
-                        pid=int(p['id']); delta=0 if old['individual'] else stock-old['stock']
+                        pid=int(p['id']); delta=0 if old['individual'] or managed else stock-old['stock']
                     else:
                         pid=db.execute('INSERT INTO products(name,scientific,category,description,care,price,cost,stock,image,active,images) VALUES (?,?,?,?,?,?,?,?,?,?,?)',values).lastrowid; delta=stock
                         if p.get('individual'):
@@ -246,16 +263,13 @@ class Handler(BaseHTTPRequestHandler):
                     order=db.execute('SELECT * FROM orders WHERE id=?',(p['id'],)).fetchone()
                     if not order: raise ValueError('Pedido não encontrado.')
                     if order['status']=='Cancelado' and status!='Cancelado': raise ValueError('Pedido cancelado não pode ser reaberto.')
-                    if status=='Cancelado' and order['status']!='Cancelado':
-                        for item in db.execute('SELECT * FROM items WHERE order_id=?',(p['id'],)).fetchall():
-                            if item['specimen_id']: db.execute('UPDATE specimens SET available=1 WHERE id=?',(item['specimen_id'],))
-                            else: db.execute('UPDATE products SET stock=stock+? WHERE id=?',(item['quantity'],item['product_id']))
-                            db.execute('INSERT INTO movements(product_id,quantity,reason) VALUES (?,?,?)',(item['product_id'],item['quantity'],f"Cancelamento #{p['id']}"))
                     db.execute('UPDATE orders SET status=?,payment=? WHERE id=?',(status,payment,p['id']))
                 else: return self.respond(404,{'error':'Rota não encontrada.'})
             return self.respond(200,{'ok':True})
         except sqlite3.IntegrityError as error:
             message = str(error)
+            if message.startswith('Estoque:'):
+                return self.respond(409, {'error':message})
             if message in ('Limite de fotos por produto excedido.', 'Retire as fotos excedentes dos produtos antes de reduzir o limite.'):
                 return self.respond(409, {'error':message})
             self.respond(400, {'error':'Dados inválidos ou duplicados. Confira os campos.'})

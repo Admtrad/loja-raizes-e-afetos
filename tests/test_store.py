@@ -93,6 +93,22 @@ class StoreTest(unittest.TestCase):
         with self.request('/api/login',{'password':server.PASSWORD}) as r: cookie=r.headers['Set-Cookie'].split(';')[0]
         with self.assertRaises(urllib.error.HTTPError): self.request('/api/admin/upload',{'data':base64.b64encode(b'<script>bad</script>').decode()},cookie)
 
+    def test_local_inventory_ready_production_and_cost(self):
+        with self.request('/api/login', {'password':server.PASSWORD}) as r:
+            cookie=r.headers['Set-Cookie'].split(';')[0]
+        with server.connect() as db:
+            db.execute("UPDATE products SET category='Arranjos',stock=0 WHERE id=1")
+        with self.request('/api/admin/components',dict(name='Vaso',kind='Recipiente',unit='un',unit_cost=1500,minimum_milli=0),cookie): pass
+        with self.request('/api/admin/component-moves',dict(operation_id='entrada-local',component_id=1,quantity_milli=3000,reason='Compra'),cookie): pass
+        recipe=dict(product_id=1,mode='ready',labour_minutes=15,hourly_cost=2400,extra_cost=0,parts=[dict(component_id=1,quantity_milli=1000)])
+        with self.request('/api/admin/arrangements',recipe,cookie): pass
+        with self.request('/api/admin/production',dict(operation_id='montagem-local',product_id=1,quantity=2),cookie): pass
+        with self.request('/api/admin/inventory',cookie=cookie) as r:
+            overview=json.load(r)
+        self.assertEqual(overview['runs'][0]['total_cost'],4200)
+        self.assertEqual(overview['components'][0]['physical_milli'],1000)
+        self.assertEqual(overview['arrangements'][0]['stock'],2)
+
     def test_migration_is_repeatable_and_preserves_products(self):
         server.initialize();server.initialize()
         with server.connect() as db: self.assertEqual(db.execute('SELECT COUNT(*) FROM products').fetchone()[0],1)
