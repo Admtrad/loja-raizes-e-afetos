@@ -217,7 +217,7 @@ async function dispatch(request, env) {
   else if (path === '/api/admin/categories') {
     const name = text(p.name, 80); if (!name) throw new InputError('Informe o nome.');
     const mainCategory = p.main_category || 'Plantas';
-    if (!['Plantas','Acessórios'].includes(mainCategory)) throw new InputError('Categoria principal inválida.');
+    if (!['Plantas','Acessórios','Arranjos'].includes(mainCategory)) throw new InputError('Categoria principal inválida.');
     await statement(env.DB, 'INSERT INTO categories(name,main_category) VALUES (?,?)', name, mainCategory).run();
   } else if (path === '/api/admin/orders') {
     if (!statuses.includes(p.status) || !payments.includes(p.payment)) throw new InputError('Situação inválida.');

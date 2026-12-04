@@ -44,6 +44,10 @@ def initialize():
         if 'main_category' not in [r['name'] for r in db.execute('PRAGMA table_info(categories)')]:
             migration = ROOT / 'cloudflare/migrations/0003_main_categories.sql'
             db.executescript('BEGIN IMMEDIATE;\n' + migration.read_text(encoding='utf-8') + '\nCOMMIT;')
+        schema = db.execute("SELECT sql FROM sqlite_master WHERE name='categories'").fetchone()['sql']
+        if "'Arranjos'" not in schema:
+            migration = ROOT / 'cloudflare/migrations/0004_arranjos.sql'
+            db.executescript('BEGIN IMMEDIATE;\n' + migration.read_text(encoding='utf-8') + '\nCOMMIT;')
         for category in ['Interior', 'Exterior', 'Suculentas', 'Vasos e acessórios']:
             db.execute('INSERT OR IGNORE INTO categories(name) VALUES (?)', (category,))
 
@@ -185,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                     name = str(p.get('name','')).strip()[:80]
                     if not name: raise ValueError('Informe o nome da categoria.')
                     main_category = p.get('main_category', 'Plantas')
-                    if main_category not in ['Plantas','Acessórios']: raise ValueError('Categoria principal inválida.')
+                    if main_category not in ['Plantas','Acessórios','Arranjos']: raise ValueError('Categoria principal inválida.')
                     db.execute('INSERT INTO categories(name,main_category) VALUES (?,?)',(name,main_category))
                 elif self.path == '/api/admin/settings':
                     limit = p.get('photo_limit')
