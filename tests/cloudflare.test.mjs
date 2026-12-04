@@ -20,6 +20,7 @@ function setup() {
     };
   }});
   sql.exec(readFileSync(new URL('../cloudflare/migrations/0002_product_photos.sql', import.meta.url), 'utf8'));
+  sql.exec(readFileSync(new URL('../cloudflare/migrations/0003_main_categories.sql', import.meta.url), 'utf8'));
   const images = new Map();
   const env = {
     ADMIN_PASSWORD: 'senha-local-somente-para-testes',
@@ -61,6 +62,10 @@ test('painel privado, sessão Secure e preços internos ocultos', async () => {
   await s.login(); await s.product();
   const p = (await (await s.request('/api/products')).json())[0];
   assert.equal(p.price, 2500); assert.equal(p.cost, undefined);
+  assert.equal(p.main_category, 'Plantas');
+  const categories = await (await s.request('/api/categories')).json();
+  assert.equal(categories.find(category => category.name === 'Vasos e acessórios').main_category, 'Acessórios');
+  assert.equal(categories.find(category => category.name === 'Plantas').main_category, 'Plantas');
   await s.request('/api/logout', {});
   assert.equal((await s.request('/api/admin/customers')).status, 401);
   s.sql.close();

@@ -39,8 +39,10 @@ async function rateLimit(request, env, kind, limit) {
 async function products(env, admin) {
   const fields = admin ? '*' : 'id,name,scientific,category,description,care,price,stock,image,individual,images';
   const rows = await all(env.DB, `SELECT ${fields} FROM products${admin ? '' : ' WHERE active=1'}`);
+  const categories = await all(env.DB, 'SELECT name,main_category FROM categories');
   const units = await all(env.DB, `SELECT s.* FROM specimens s JOIN products p ON p.id=s.product_id${admin ? '' : ' WHERE s.available=1 AND p.active=1'}`);
   for (const p of rows) {
+    p.main_category = categories.find(category => category.name === p.category)?.main_category || 'Plantas';
     p.images = JSON.parse(p.images);
     if (!p.images.length && p.image) p.images = [p.image];
     p.specimens = units.filter(s => s.product_id === p.id);
@@ -214,7 +216,9 @@ async function dispatch(request, env) {
   } else if (path === '/api/admin/specimens') await saveSpecimen(env, p);
   else if (path === '/api/admin/categories') {
     const name = text(p.name, 80); if (!name) throw new InputError('Informe o nome.');
-    await statement(env.DB, 'INSERT INTO categories(name) VALUES (?)', name).run();
+    const mainCategory = p.main_category || 'Plantas';
+    if (!['Plantas','Acessórios'].includes(mainCategory)) throw new InputError('Categoria principal inválida.');
+    await statement(env.DB, 'INSERT INTO categories(name,main_category) VALUES (?,?)', name, mainCategory).run();
   } else if (path === '/api/admin/orders') {
     if (!statuses.includes(p.status) || !payments.includes(p.payment)) throw new InputError('Situação inválida.');
     const result = await statement(env.DB, 'UPDATE orders SET status=?,payment=? WHERE id=?', p.status, p.payment, text(p.id, 36)).run();

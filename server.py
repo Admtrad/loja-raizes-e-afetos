@@ -41,6 +41,9 @@ def initialize():
         if 'images' not in [r['name'] for r in db.execute('PRAGMA table_info(products)')]:
             migration = ROOT / 'cloudflare/migrations/0002_product_photos.sql'
             db.executescript('BEGIN IMMEDIATE;\n' + migration.read_text(encoding='utf-8') + '\nCOMMIT;')
+        if 'main_category' not in [r['name'] for r in db.execute('PRAGMA table_info(categories)')]:
+            migration = ROOT / 'cloudflare/migrations/0003_main_categories.sql'
+            db.executescript('BEGIN IMMEDIATE;\n' + migration.read_text(encoding='utf-8') + '\nCOMMIT;')
         for category in ['Interior', 'Exterior', 'Suculentas', 'Vasos e acessórios']:
             db.execute('INSERT OR IGNORE INTO categories(name) VALUES (?)', (category,))
 
@@ -88,6 +91,8 @@ def product_rows(db, admin=False):
     fields = '*' if admin else 'id,name,scientific,category,description,care,price,stock,image,individual,images'
     rows = [dict(r) for r in db.execute('SELECT '+fields+' FROM products'+('' if admin else ' WHERE active=1'))]
     for p in rows:
+        category = db.execute('SELECT main_category FROM categories WHERE name=?', (p['category'],)).fetchone()
+        p['main_category'] = category['main_category'] if category else 'Plantas'
         p['images'] = json.loads(p['images']) or ([p['image']] if p['image'] else [])
         p['specimens'] = [dict(r) for r in db.execute('SELECT * FROM specimens WHERE product_id=?'+('' if admin else ' AND available=1'), (p['id'],))]
         if p['individual']: p['stock'] = sum(s['available'] for s in p['specimens'])
@@ -179,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif self.path == '/api/admin/categories':
                     name = str(p.get('name','')).strip()[:80]
                     if not name: raise ValueError('Informe o nome da categoria.')
-                    db.execute('INSERT INTO categories(name) VALUES (?)',(name,))
+                    main_category = p.get('main_category', 'Plantas')
+                    if main_category not in ['Plantas','Acessórios']: raise ValueError('Categoria principal inválida.')
+                    db.execute('INSERT INTO categories(name,main_category) VALUES (?,?)',(name,main_category))
                 elif self.path == '/api/admin/settings':
                     limit = p.get('photo_limit')
                     if type(limit) is not int or not 1 <= limit <= 20:
